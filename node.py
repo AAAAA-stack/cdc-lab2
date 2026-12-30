@@ -1,37 +1,62 @@
-"""One node. Start from this file or replace it: any language is fine, only the HTTP API counts."""
+"""One node: the HTTP API. The work is done in the other modules, always while holding the lock."""
 import json
 import os
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import unquote, urlsplit
 
-NODE_ID = os.environ["NODE_ID"]                 # e.g. "node-a"
-PEERS = os.environ["PEERS"].split(",")          # e.g. ["node-b:8000", "node-c:8000"]
+from chat import Chat
+from network import Network
+
+NODE_ID = os.environ["NODE_ID"]                                             # e.g. "node-a"
+PEERS = {p.split(":")[0]: p for p in os.environ["PEERS"].split(",") if p}   # e.g. {"node-b": "node-b:8000"}
+
+lock = threading.RLock()
+network = Network(NODE_ID, PEERS, lock)
+chat = Chat(NODE_ID, network)
+
+
+def route(method, path, body):
+    """Returns (status, answer)."""
+    match method, path:
+        case "GET", ["health"]:
+            return 200, {"node": NODE_ID}
+        case "POST", ["internal"]:
+            network.receive(body["from"], body["messages"])
+            return 200, {}
+        case "POST", ["say"]:
+            return 200, chat.say(body["text"])
+        case "GET", ["log"]:
+            return 200, {"messages": chat.log}
+    return 404, {"error": "not found"}
 
 
 class Handler(BaseHTTPRequestHandler):
-    def reply(self, status, body):
-        data = json.dumps(body).encode()
+    def handle_request(self):
+        path = [unquote(p) for p in urlsplit(self.path).path.strip("/").split("/", 1)]
+        try:
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or "{}")
+            with lock:
+                status, answer = route(self.command, path, body)
+                data = json.dumps(answer).encode()      # inside the lock: the answer may be live state
+        except (KeyError, TypeError, ValueError) as e:
+            status, data = 400, json.dumps({"error": repr(e)}).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
 
-    def body(self):
-        return json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or "{}")
-
-    def do_GET(self):
-        if self.path == "/health":
-            return self.reply(200, {"node": NODE_ID})
-        self.reply(404, {"error": "not implemented"})       # TODO: /log (Part 1), /kv/<key> (Part 4)
-
-    def do_POST(self):
-        self.reply(404, {"error": "not implemented"})       # TODO: /say (Part 1)
-
-    def do_PUT(self):
-        self.reply(404, {"error": "not implemented"})       # TODO: /kv/<key> (Part 4)
+    do_GET = do_POST = do_PUT = handle_request
 
     def log_message(self, *args):
         pass
 
 
-ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
+class Server(ThreadingHTTPServer):
+    request_queue_size = 128
+
+
+if __name__ == "__main__":
+    network.start()
+    Server(("0.0.0.0", 8000), Handler).serve_forever()
