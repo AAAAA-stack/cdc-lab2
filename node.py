@@ -5,6 +5,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlsplit
 
+from bank import Bank
 from chat import Chat
 from network import Network
 from store import Store
@@ -16,6 +17,7 @@ lock = threading.RLock()
 network = Network(NODE_ID, PEERS, lock)
 chat = Chat(NODE_ID, network)
 store = Store(NODE_ID, network)
+bank = Bank(network)
 
 
 def route(method, path, body):
@@ -34,6 +36,16 @@ def route(method, path, body):
             return 200, {"versions": store.get(key)}
         case "PUT", ["kv", key]:
             return 200, store.put(key, body["value"], body.get("context") or {})
+        case "GET", ["balance"]:
+            return 200, {"balance": bank.balance}
+        case "POST", ["transfer"]:
+            error = bank.transfer(body["to"], body["amount"])
+            return (400, {"error": error}) if error else (200, {"balance": bank.balance})
+        case "POST", ["snapshot"]:
+            return 200, {"id": bank.start_snapshot()}
+        case "GET", ["snapshot", sid]:
+            result = bank.result(sid)
+            return (200, result) if result else (404, {"error": "unknown snapshot"})
     return 404, {"error": "not found"}
 
 
