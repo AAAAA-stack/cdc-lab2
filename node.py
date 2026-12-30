@@ -26,7 +26,7 @@ def route(method, path, body):
         case "GET", ["health"]:
             return 200, {"node": NODE_ID}
         case "POST", ["internal"]:
-            network.receive(body["from"], body["messages"])
+            network.receive(body["from"], body["boot"], body["messages"])
             return 200, {}
         case "POST", ["say"]:
             return 200, chat.say(body["text"])
