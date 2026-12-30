@@ -1,6 +1,8 @@
 # Notes
 
-Team: Your Name, Partner Name
+Group: IT-2407
+
+Student: Alim Bissengali (solo)
 
 **How to run my image:** use the full SHA of a commit on `main` whose CI run passed.
 
