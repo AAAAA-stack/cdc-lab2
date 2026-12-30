@@ -7,6 +7,7 @@ from urllib.parse import unquote, urlsplit
 
 from chat import Chat
 from network import Network
+from store import Store
 
 NODE_ID = os.environ["NODE_ID"]                                             # e.g. "node-a"
 PEERS = {p.split(":")[0]: p for p in os.environ["PEERS"].split(",") if p}   # e.g. {"node-b": "node-b:8000"}
@@ -14,6 +15,7 @@ PEERS = {p.split(":")[0]: p for p in os.environ["PEERS"].split(",") if p}   # e.
 lock = threading.RLock()
 network = Network(NODE_ID, PEERS, lock)
 chat = Chat(NODE_ID, network)
+store = Store(NODE_ID, network)
 
 
 def route(method, path, body):
@@ -28,6 +30,10 @@ def route(method, path, body):
             return 200, chat.say(body["text"])
         case "GET", ["log"]:
             return 200, {"messages": chat.log}
+        case "GET", ["kv", key]:
+            return 200, {"versions": store.get(key)}
+        case "PUT", ["kv", key]:
+            return 200, store.put(key, body["value"], body.get("context") or {})
     return 404, {"error": "not found"}
 
 
